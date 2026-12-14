@@ -1,0 +1,82 @@
+name: Розклад і сайт
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 6:00 і 18:00 за Києвом (взимку це 4:00/16:00 UTC, влітку 3:00/15:00 UTC)
+    - cron: '0 3,4,15,16 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dep.outputs.page_url }}
+    steps:
+      - name: Перевірити час за Києвом
+        id: time
+        run: |
+          H=$(TZ=Europe/Kyiv date +%H)
+          echo "Зараз у Києві: $(TZ=Europe/Kyiv date '+%H:%M')"
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$H" = "06" ] || [ "$H" = "18" ]; then
+            echo "go=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "Не 6:00 і не 18:00 за Києвом, пропускаю"
+            echo "go=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.time.outputs.go == '1'
+
+      - name: Завантажити розклад
+        if: steps.time.outputs.go == '1'
+        run: |
+          python3 - <<'PY'
+          import json, re, urllib.request, datetime
+          URL = "https://client.rozklad.org/files/rozklad/rr/r_2797.html"
+          try:
+              req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0 planner"})
+              html = urllib.request.urlopen(req, timeout=60).read().decode("utf-8")
+              d = json.loads(re.search(r"var data = (\{.*?\});\s*\n", html, re.S).group(1))
+              upd = re.search(r"оновлено\s*([\d.]+\s[\d:]+)", html)
+              out = {
+                  "updated": upd.group(1) if upd else "",
+                  "fetched": datetime.datetime.utcnow().isoformat() + "Z",
+                  "predms": d["predms"], "auds": d["auds"], "days": d["days"],
+                  "unums": d["unums_c"], "unums2": d["unums_c2"],
+                  "order": [str(x) for x in d["classes_sort"]],
+                  "classes": {k: {"name": v["name"], "snum": v["snum"], "roz": v["roz"]} for k, v in d["classes"].items()},
+              }
+              json.dump(out, open("rozklad.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+              print("OK", len(out["classes"]), "класів")
+          except Exception as e:
+              print("Не вдалося оновити розклад:", e)
+              try:
+                  old = urllib.request.urlopen("https://v1zex32.github.io/planner/rozklad.json", timeout=60).read()
+                  json.loads(old)
+                  open("rozklad.json", "wb").write(old)
+                  print("Залишаю попередній розклад")
+              except Exception as e2:
+                  print("Попереднього розкладу теж немає:", e2)
+          PY
+
+      - uses: actions/configure-pages@v5
+        if: steps.time.outputs.go == '1'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.time.outputs.go == '1'
+        with:
+          path: .
+      - id: dep
+        if: steps.time.outputs.go == '1'
+        uses: actions/deploy-pages@v4
