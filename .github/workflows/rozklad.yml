@@ -4,8 +4,10 @@ on:
   push:
     branches: [main]
   schedule:
-    # 6:00 і 18:00 за Києвом (взимку це 4:00/16:00 UTC, влітку 3:00/15:00 UTC)
-    - cron: '0 3,4,15,16 * * *'
+    # Запуск щогодини у вікнах ~5:00-11:00 і ~17:00-23:00 за Києвом.
+    # GitHub часто запускає із запізненням, тому оновлення робиться
+    # при першому запуску після 6:00 і після 18:00 за Києвом.
+    - cron: '17 3-8,15-20 * * *'
   workflow_dispatch:
 
 permissions:
@@ -24,17 +26,32 @@ jobs:
       name: github-pages
       url: ${{ steps.dep.outputs.page_url }}
     steps:
-      - name: Перевірити час за Києвом
+      - name: Перевірити, чи пора оновлювати
         id: time
         run: |
-          H=$(TZ=Europe/Kyiv date +%H)
-          echo "Зараз у Києві: $(TZ=Europe/Kyiv date '+%H:%M')"
-          if [ "${{ github.event_name }}" != "schedule" ] || [ "$H" = "06" ] || [ "$H" = "18" ]; then
-            echo "go=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "Не 6:00 і не 18:00 за Києвом, пропускаю"
-            echo "go=0" >> "$GITHUB_OUTPUT"
-          fi
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, sys, urllib.request, datetime
+          from zoneinfo import ZoneInfo
+          kyiv = ZoneInfo("Europe/Kyiv")
+          now = datetime.datetime.now(kyiv)
+          if os.environ.get("EVENT") != "schedule":
+              print("go=1"); sys.exit()
+          # останній «слот» оновлення: сьогодні 18:00, сьогодні 6:00 або вчора 18:00
+          if now.hour >= 18:   slot = now.replace(hour=18, minute=0, second=0, microsecond=0)
+          elif now.hour >= 6:  slot = now.replace(hour=6, minute=0, second=0, microsecond=0)
+          else:                slot = (now - datetime.timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+          last = None
+          try:
+              d = json.loads(urllib.request.urlopen("https://v1zex32.github.io/planner/rozklad.json", timeout=60).read())
+              last = datetime.datetime.fromisoformat(d["fetched"].replace("Z", "+00:00")).astimezone(kyiv)
+          except Exception as e:
+              print("Не вдалося прочитати попередній розклад:", e, file=sys.stderr)
+          go = last is None or last < slot
+          print(f"Київ {now:%d.%m %H:%M}, слот {slot:%d.%m %H:%M}, останнє оновлення {last:%d.%m %H:%M}" if last else f"Київ {now:%H:%M}, попереднього оновлення немає", file=sys.stderr)
+          print("go=1" if go else "go=0")
+          PY
+        env:
+          EVENT: ${{ github.event_name }}
 
       - uses: actions/checkout@v4
         if: steps.time.outputs.go == '1'
@@ -52,7 +69,7 @@ jobs:
               upd = re.search(r"оновлено\s*([\d.]+\s[\d:]+)", html)
               out = {
                   "updated": upd.group(1) if upd else "",
-                  "fetched": datetime.datetime.utcnow().isoformat() + "Z",
+                  "fetched": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
                   "predms": d["predms"], "auds": d["auds"], "days": d["days"],
                   "unums": d["unums_c"], "unums2": d["unums_c2"],
                   "order": [str(x) for x in d["classes_sort"]],
