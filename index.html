@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <title>Мій планувальник</title>
-<meta name="description" content="Особистий планувальник задач і дедлайнів із нагадуваннями. Додаєш задачу з датою, часом і пріоритетом, бачиш найближчий дедлайн із великим зворотним відліком, смугу навантаження на тиждень і список, згрупований за днями. Нагадування спливають у сторінці у вибраний час до дедлайну. Також показує шкільний розклад уроків на тиждень із поточним уроком і кнопкою, що створює домашнє завдання на наступний урок. Має перемикач між справами, розкладом і нотатками; нотатки можна закріплювати й шукати. Схоже на to-do список, трекер дедлайнів або щоденник планів.">
+<meta name="description" content="Особистий планувальник задач і дедлайнів із нагадуваннями. Додаєш задачу з датою, часом і пріоритетом, бачиш найближчий дедлайн із великим зворотним відліком, смугу навантаження на тиждень і список, згрупований за днями. Нагадування спливають у сторінці у вибраний час до дедлайну. Також показує шкільний розклад уроків на тиждень із поточним уроком і кнопкою, що створює домашнє завдання на наступний урок. Має перемикач між справами, розкладом і нотатками; нотатки можна закріплювати й шукати. Під час уроку показує, скільки хвилин лишилось до кінця, а на перерві — скільки до наступного уроку. Схоже на to-do список, трекер дедлайнів або щоденник планів.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Sofia+Sans+Condensed:wght@700;800&display=swap" rel="stylesheet">
 <style>
@@ -152,6 +152,18 @@ body:not([data-view=tasks]) header.band{padding-bottom:0}
 .les.now{background:var(--acc);color:var(--accInk)}
 .les.now .n,.les.now .n b,.les.now .r,.les.now .s em{color:inherit}
 .les.now .hw{color:var(--accInk)}
+.les .left{font-size:13px;font-weight:600;margin-top:2px}
+.les.now .left{color:var(--accInk)}
+.les.upnext .left{color:var(--acc)}
+#nowbar{display:block;width:100%;max-width:520px;text-align:left;border:0;border-radius:14px;padding:10px 14px;margin-top:8px;background:var(--acc);color:var(--accInk);min-height:52px;cursor:pointer;font:inherit}
+#nowbar.brk{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+#nowbar b{font-weight:700}
+#nowbar .row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+#nowbar .big2{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;font-size:24px;line-height:1;white-space:nowrap}
+#nowbar .prog{height:5px;border-radius:3px;background:rgba(255,255,255,.3);margin-top:8px;overflow:hidden}
+#nowbar .prog i{display:block;height:100%;background:currentColor;border-radius:3px}
+#nowbar.brk .prog{background:var(--line)}
+#nowbar.brk .prog i{background:var(--acc)}
 .les.upnext{box-shadow:inset 4px 0 0 var(--acc);background:var(--card)}
 .les.past{opacity:.55}
 .badge{font-size:12px;font-weight:600;padding:1px 6px;border-radius:5px;background:#1d7a46;color:#fff;margin-right:6px}
@@ -183,7 +195,7 @@ body:not([data-view=tasks]) header.band{padding-bottom:0}
     <button type="button" role="tab" data-v="tasks" aria-selected="true">Справи</button>
     <button type="button" role="tab" data-v="rozklad" aria-selected="false">Розклад</button>
     <button type="button" role="tab" data-v="notes" aria-selected="false">Нотатки</button>
-  </div></nav>
+  </div><button type="button" id="nowbar" hidden></button></nav>
   <section class="hero tview">
     <div class="next calm" id="next">
       <span class="lbl">Найближчий дедлайн</span>
@@ -534,7 +546,28 @@ function lessonsOf(c,k){
   }
   return out;
 }
+const LESSON=45;
+function mins(ms){const m=Math.ceil(ms/6e4);if(m<=1)return ms<6e4?'менше хвилини':'1 хв';if(m<60)return m+' хв';return Math.floor(m/60)+' год '+(m%60)+' хв'}
+function todayLessons(){
+  const c=rzClass();if(!c)return[];const t=ymd(new Date());
+  const k=Object.keys(rz.days).find(k=>{const d=dayDate(k);return d&&ymd(d)===t});if(!k)return[];
+  const d=dayDate(k);const by=new Map();
+  for(const l of lessonsOf(c,k)){if(!l.t)continue;const x=by.get(l.u)||{u:l.u,subj:[],rooms:[],st:new Date(d.getFullYear(),d.getMonth(),d.getDate(),l.t[0],l.t[1])};x.subj.push(l.subj);if(l.rooms)x.rooms.push(l.rooms);by.set(l.u,x)}
+  return [...by.values()].sort((a,b)=>a.st-b.st).map(x=>({...x,en:new Date(x.st.getTime()+LESSON*6e4),name:[...new Set(x.subj)].join(' / '),room:[...new Set(x.rooms)].join(', ')}));
+}
+function renderNowBar(){
+  const bar=$('#nowbar');const L=todayLessons();const now=new Date();
+  const cur=L.find(x=>now>=x.st&&now<x.en);const nxt=L.find(x=>x.st>now);
+  if(cur){const pct=Math.min(100,Math.max(0,(now-cur.st)/(cur.en-cur.st)*100));
+    bar.className='';bar.innerHTML=`<div class="row"><span>Зараз: <b>${esc(cur.name)}</b>${cur.room?' · каб. '+esc(cur.room):''}</span><span class="big2">${mins(cur.en-now)}</span></div><div class="row" style="font-size:13px;opacity:.9"><span>${cur.u} урок</span><span>до кінця уроку · о ${cur.en.getHours()}:${pad(cur.en.getMinutes())}</span></div><div class="prog"><i style="width:${pct.toFixed(1)}%"></i></div>`;bar.hidden=false}
+  else if(nxt&&L.length&&now>=new Date(L[0].st.getTime()-30*6e4)){
+    const prev=[...L].reverse().find(x=>x.en<=now);const tot=prev?nxt.st-prev.en:30*6e4;const pct=Math.min(100,Math.max(0,(1-(nxt.st-now)/tot)*100));
+    bar.className='brk';bar.innerHTML=`<div class="row"><span>${prev?'Перерва':'Скоро уроки'} · далі <b>${esc(nxt.name)}</b>${nxt.room?' · каб. '+esc(nxt.room):''}</span><span class="big2">${mins(nxt.st-now)}</span></div><div class="row" style="font-size:13px;opacity:.8"><span>${nxt.u} урок о ${nxt.st.getHours()}:${pad(nxt.st.getMinutes())}</span><span>до початку</span></div><div class="prog"><i style="width:${pct.toFixed(1)}%"></i></div>`;bar.hidden=false}
+  else bar.hidden=true;
+}
+$('#nowbar').addEventListener('click',()=>setView('rozklad'));
 function renderLessons(){
+  renderNowBar();
   const band=$('#lessons');const c=rzClass();
   if(!c){$('#llist').innerHTML='<div class="lempty">Розклад завантажується… Потрібен інтернет під час першого запуску.</div>';return}
   const keys=Object.keys(rz.days).sort();
@@ -552,12 +585,13 @@ function renderLessons(){
   let nextMarked=false;
   $('#llist').innerHTML=L.map((l,i)=>{
     let cls='';
-    if(dd&&l.t){const st=new Date(dd.getFullYear(),dd.getMonth(),dd.getDate(),l.t[0],l.t[1]);const en=new Date(st.getTime()+45*6e4);
-      if(now>=st&&now<en)cls='now';else if(now>=en)cls='past';else if(!nextMarked&&ymd(dd)===today){cls='upnext';nextMarked=true}}
+    let left='';
+    if(dd&&l.t){const st=new Date(dd.getFullYear(),dd.getMonth(),dd.getDate(),l.t[0],l.t[1]);const en=new Date(st.getTime()+LESSON*6e4);
+      if(now>=st&&now<en){cls='now';left='До кінця '+mins(en-now)}else if(now>=en)cls='past';else if(!nextMarked&&ymd(dd)===today){cls='upnext';nextMarked=true;left='Через '+mins(st-now)}}
     if(cls==='now')nextMarked=true;
     const tags=(l.um===1?'<span class="badge">ДС</span>':l.um===2?'<span class="badge">ДА</span>':'')+(l.pn===1?'<span class="badge" style="background:#2b6cb0">A</span>':l.pn===2?'<span class="badge" style="background:#c53030">B</span>':'');
     return `<div class="les ${cls}"><div class="n"><b>${l.u}</b>${l.t?l.t[0]+':'+pad(l.t[1]):''}</div>
-      <div class="s">${tags}${esc(l.subj)}${l.g?`<em>гр${l.g}</em>`:''}</div>
+      <div class="s">${tags}${esc(l.subj)}${l.g?`<em>гр${l.g}</em>`:''}${left?`<div class="left">${left}</div>`:''}</div>
       <div class="r">${esc(l.rooms)}</div>
       <button type="button" class="hw" data-p="${esc(l.p)}" data-u="${l.u}" aria-label="Додати домашнє завдання з предмета ${esc(l.subj)}">+ДЗ</button></div>`}).join('');
 }
@@ -598,7 +632,7 @@ async function loadRozklad(){
   try{const r=await fetch(RZ_URL,{cache:'no-store'});if(!r.ok)return;const j=await r.json();if(!j.classes)return;rz=j;try{localStorage.setItem(RK,JSON.stringify(j))}catch(e){}renderLessons()}catch(e){}
 }
 renderLessons();loadRozklad();
-setInterval(renderLessons,60000);
+setInterval(()=>{renderNowBar();if(document.body.dataset.view==='rozklad'&&!$('#sdlg').open)renderLessons()},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderLessons();loadRozklad()}});
 
 /* ---------- install + notifications ---------- */
