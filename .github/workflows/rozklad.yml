@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.dep.outputs.page_url }}
+      url: ${{ steps.dep.outputs.page_url || steps.dep2.outputs.page_url }}
     steps:
       - name: Перевірити, чи пора оновлювати
         id: time
@@ -53,7 +53,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.time.outputs.go == '1'
 
       - name: Завантажити розклад
@@ -88,12 +88,21 @@ jobs:
                   print("Попереднього розкладу теж немає:", e2)
           PY
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
         if: steps.time.outputs.go == '1'
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: steps.time.outputs.go == '1'
         with:
           path: .
       - id: dep
         if: steps.time.outputs.go == '1'
-        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      # якщо GitHub дав збій під час публікації, пробуємо ще раз за хвилину
+      - name: Почекати перед повтором
+        if: steps.time.outputs.go == '1' && steps.dep.outcome == 'failure'
+        run: sleep 60
+      - id: dep2
+        if: steps.time.outputs.go == '1' && steps.dep.outcome == 'failure'
+        uses: actions/deploy-pages@v5
